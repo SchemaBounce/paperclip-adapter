@@ -10,7 +10,7 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 // Shaped like the real Paperclip wake payload (@paperclipai/adapter-utils
-// PaperclipWakePayload): ctx.context IS the payload, not wrapped under a key.
+// PaperclipWakePayload): the wake payload is wrapped under ctx.context.paperclipWake.
 function context(): AdapterExecutionContext {
   return {
     runId: '9d80a453-4d5c-4dad-bcbe-73439020db80',
@@ -34,7 +34,7 @@ function context(): AdapterExecutionContext {
       clientId: 'client_123',
       clientSecret: 'super-secret-value',
     },
-    context: {
+    context: { paperclipWake: {
       reason: 'issue_assigned',
       issue: {
         id: 'issue-42',
@@ -48,7 +48,7 @@ function context(): AdapterExecutionContext {
       },
       latestCommentId: 'comment-7',
       commentIds: ['comment-7'],
-    },
+    } },
     onLog: vi.fn(async () => undefined),
     onMeta: vi.fn(async () => undefined),
   } as AdapterExecutionContext;
@@ -540,6 +540,42 @@ describe('execute', () => {
       const loggedText = loggedLines(ctx).join('\n');
       expect(loggedText).not.toContain('super-secret-value');
       expect(loggedText).not.toContain('access-token');
+    });
+  });
+
+  it('stops when Paperclip aborts the run and asks SchemaBounce to cancel the task', async () => {
+    const controller = new AbortController();
+    const ctx = context();
+    ctx.signal = controller.signal;
+    const calls: string[] = [];
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/oauth/token')) {
+        return jsonResponse({ access_token: 'access-token', token_type: 'Bearer', expires_in: 3600 });
+      }
+      if (url.endsWith('/stream')) {
+        controller.abort(new Error('operator stop'));
+        throw init?.signal?.reason ?? new Error('aborted');
+      }
+      const body = JSON.parse(String(init?.body));
+      calls.push(body.method);
+      return jsonResponse({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: { id: 'task_9', contextId: 'ctx_9', status: { state: 'TASK_STATE_WORKING' } },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await execute(ctx);
+
+    expect(calls).toEqual(['message/send', 'tasks/cancel']);
+    expect(result).toMatchObject({
+      exitCode: 1,
+      signal: 'SIGTERM',
+      timedOut: false,
+      errorCode: 'schemabounce_cancelled',
+      sessionParams: { a2aContextId: 'ctx_9' },
     });
   });
 });
