@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.2.0
+
+Supports the Paperclip adapter contract as of `@paperclipai/adapter-utils`
+`2026.1117.0` (Paperclip master `1350b570`, server 0.3.1). Older Paperclip
+releases that only ship `2026.831.x` are no longer the tested range.
+
+- Bumped `@paperclipai/adapter-utils` from `2026.831.1` to `2026.1117.0`.
+- Fixed the wake payload location. Paperclip delivers it at
+  `ctx.context.paperclipWake`; the adapter read `ctx.context` itself, so the
+  issue id, wake reason and comment id were never found and the prompt carried
+  no task. `externalRef.externalId` now comes from the real issue id.
+- The prompt is built with `selectPaperclipPromptSections` (task brief plus
+  wake narrative), with the compact form when an A2A conversation is resumed.
+- Honor run-scoped cancellation: `ctx.signal` aborts the run, the adapter asks
+  SchemaBounce to cancel the task (`tasks/cancel`) and returns `SIGTERM` with
+  `errorCode: schemabounce_cancelled`, keeping the conversation id.
+  `onCancellationReady` and `onDispatch` are now called.
+- Usage follows the current `UsageSummary` meaning: `inputTokens` is uncached
+  input plus cache writes (A2A reports them separately), `cacheWriteTokens` is
+  returned, `cachedInputTokens` stays the cache reads.
+- Result now sets `costStatus` (`reported` for reconciled cost, `estimated`
+  for a pending estimate, `unpriced` with no figure) and `biller: schemabounce`.
+- Added an end-to-end test that runs `createServerAdapter().execute()` over
+  real HTTP against an in-process OAuth and A2A server.
+
 ## 0.1.1
 
 - Handle the A2A `contextId` conversation-claim errors from core-api's
