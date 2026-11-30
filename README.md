@@ -1,6 +1,6 @@
 # SchemaBounce Paperclip Adapter
 
-`@schemabounce/paperclip-adapter` runs a hosted SchemaBounce agent when Paperclip fires a heartbeat. It translates Paperclip execution context into SchemaBounce's A2A worker contract, streams progress into the Paperclip transcript, and returns usage, cost, provider, model, and resumable A2A context.
+[`@schemabounce/paperclip-adapter`](https://www.npmjs.com/package/@schemabounce/paperclip-adapter) runs a hosted [SchemaBounce](https://schemabounce.com) agent when Paperclip fires a heartbeat. Setup from the SchemaBounce side: [Connect an Orchestrator](https://schemabounce.com/docs/integrations/connect-orchestrator#paperclip). It translates Paperclip execution context into SchemaBounce's A2A worker contract, streams progress into the Paperclip transcript, and returns usage, cost, provider, model, and resumable A2A context.
 
 ## Configuration
 
@@ -141,6 +141,18 @@ Checked on a live run against a local Paperclip and SchemaBounce stack (2026-11-
   none`) and follow-up wakes on the same issue resume it (`resumed`).
   Anything the agent must remember across issues belongs in its SchemaBounce
   memory.
+
+## Where SchemaBounce is listed
+
+[![SchemaBounce MCP connector](https://glama.ai/mcp/connectors/com.schemabounce/platform/badges/score.svg)](https://glama.ai/mcp/connectors/com.schemabounce/platform)
+
+The hosted SchemaBounce MCP server (`https://mcp.schemabounce.com/mcp`) is in the
+[Official MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=com.schemabounce/platform)
+as `com.schemabounce/platform`, and on
+[Glama](https://glama.ai/mcp/connectors/com.schemabounce/platform),
+[MCP.so](https://mcp.so/servers/schemabounce) and
+[MCP Market](https://mcpmarket.com/server/schemabounce). Setup, auth and the
+full list: [SchemaBounce in the MCP Registry](https://schemabounce.com/docs/integrations/mcp-registry).
 
 ## Development status
 
