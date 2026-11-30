@@ -96,9 +96,17 @@ function isArtifactEvent(event: A2AStreamEvent): event is A2AStreamEvent & { art
   return 'artifact' in event;
 }
 
+// core-api streams the agent's reply as "response" artifacts and every tool
+// result as its own "tool:<name>" artifact. Tool output belongs in the
+// transcript (onLog), never in the summary Paperclip shows as the run's reply.
+function replyText(artifact: NonNullable<A2ATask['artifacts']>[number]): string[] {
+  if (artifact.name?.startsWith('tool:')) return [];
+  return artifact.parts.flatMap(part => (part.text?.text ? [part.text.text] : []));
+}
+
 function eventText(event: A2AStreamEvent): string[] {
   if (!isArtifactEvent(event)) return [];
-  return event.artifact.parts.flatMap(part => (part.text?.text ? [part.text.text] : []));
+  return replyText(event.artifact);
 }
 
 async function delay(ms: number, signal: AbortSignal) {
@@ -126,9 +134,17 @@ async function waitForTerminalTask(
 ): Promise<{ task: A2ATask; streamedText: string[] }> {
   let finalState: TaskState | undefined;
   const streamedText: string[] = [];
+  // Deltas of one reply segment share an artifact index; core-api bumps the
+  // index after each tool result, so a new index starts a new paragraph.
+  let replyIndex: number | undefined;
   const onEvent = async (event: A2AStreamEvent) => {
     await ctx.onLog('stdout', `${LOG_PREFIX}${JSON.stringify(event)}\n`);
-    streamedText.push(...eventText(event));
+    const text = eventText(event);
+    if (text.length > 0 && isArtifactEvent(event)) {
+      if (replyIndex !== undefined && event.artifact.index !== replyIndex) streamedText.push('\n\n');
+      replyIndex = event.artifact.index;
+    }
+    streamedText.push(...text);
     if ('status' in event && (event.final || TERMINAL_STATES.has(event.status.state))) {
       finalState = event.status.state;
     }
@@ -180,8 +196,7 @@ function resultForTask(task: A2ATask, streamedText: string[]): AdapterExecutionR
   const summary =
     streamedText.join('').trim() ||
     task.artifacts
-      ?.flatMap(artifact => artifact.parts)
-      .flatMap(part => (part.text?.text ? [part.text.text] : []))
+      ?.flatMap(replyText)
       .join('\n')
       .trim() ||
     task.status.message ||
