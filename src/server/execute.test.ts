@@ -108,6 +108,38 @@ function successFetchMock() {
     );
 }
 
+// Token, message/send, a caller-supplied SSE body, then tasks/get returning
+// the given artifacts.
+function streamFetchMock(sseBody: string, artifacts: Array<Record<string, unknown>>) {
+  return vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      jsonResponse({ access_token: 'access-token', token_type: 'Bearer', expires_in: 3600 })
+    )
+    .mockResolvedValueOnce(
+      jsonResponse({
+        jsonrpc: '2.0',
+        id: 'rpc-1',
+        result: { id: 'task_123', contextId: 'ctx_123', status: { state: 'TASK_STATE_SUBMITTED' } },
+      })
+    )
+    .mockResolvedValueOnce(
+      new Response(sseBody, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+    )
+    .mockResolvedValueOnce(
+      jsonResponse({
+        jsonrpc: '2.0',
+        id: 'rpc-2',
+        result: {
+          id: 'task_123',
+          contextId: 'ctx_123',
+          status: { state: 'TASK_STATE_COMPLETED' },
+          artifacts,
+        },
+      })
+    );
+}
+
 // Same round-trip as successFetchMock, but the message/send response (the
 // ONLY place core-api ever reports Task.Metadata["continuity"] — see
 // knownA2AContinuity in wire.ts) carries whatever continuity value the test
@@ -234,6 +266,46 @@ describe('execute', () => {
     expect(stdoutLines.some(line => line.includes('"kind":"dispatch"') && line.includes('task_123'))).toBe(
       true
     );
+  });
+
+  // core-api's stream_handler.go names reply deltas "response" and tool
+  // results "tool:<name>". Seen against a live Paperclip 2026.1117.0 run: the
+  // summary carried the raw adl_write_memory JSON because every artifact's
+  // text was joined.
+  it('builds the summary from the reply only, never from tool result artifacts', async () => {
+    const toolJson = '{"action":"created","key":"paperclip_codeword","status":"ok"}';
+    const fetchMock = streamFetchMock(
+      'data: {"taskId":"task_123","contextId":"ctx_123","artifact":{"name":"response","parts":[{"text":{"text":"Saving the codeword. "}}],"index":0}}\n\n' +
+        `data: {"taskId":"task_123","contextId":"ctx_123","artifact":{"name":"tool:adl_write_memory","parts":[{"text":{"text":${JSON.stringify(toolJson)}}}],"index":1}}\n\n` +
+        'data: {"taskId":"task_123","contextId":"ctx_123","artifact":{"name":"response","parts":[{"text":{"text":"The codeword is PC-ABCD."}}],"index":1}}\n\n' +
+        'data: {"taskId":"task_123","contextId":"ctx_123","status":{"state":"TASK_STATE_COMPLETED"},"final":true}\n\n',
+      []
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ctx = context();
+    const result = await execute(ctx);
+
+    expect(result.summary).toBe('Saving the codeword. The codeword is PC-ABCD.');
+    expect(result.summary).not.toContain('paperclip_codeword');
+    // The transcript still shows the tool frame: only the summary is filtered.
+    const onLog = ctx.onLog as unknown as ReturnType<typeof vi.fn>;
+    expect(onLog.mock.calls.some(call => String(call[1]).includes('tool:adl_write_memory'))).toBe(true);
+  });
+
+  it('skips tool result artifacts when the summary falls back to tasks/get', async () => {
+    const fetchMock = streamFetchMock(
+      'data: {"taskId":"task_123","contextId":"ctx_123","status":{"state":"TASK_STATE_COMPLETED"},"final":true}\n\n',
+      [
+        { name: 'tool:adl_write_memory', parts: [{ text: { text: '{"status":"ok"}' } }] },
+        { name: 'response', parts: [{ text: { text: 'Done.' } }] },
+      ]
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await execute(context());
+
+    expect(result.summary).toBe('Done.');
   });
 
   it('falls back to the runtime task key when the wake payload has no issue', async () => {

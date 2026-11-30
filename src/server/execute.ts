@@ -96,9 +96,17 @@ function isArtifactEvent(event: A2AStreamEvent): event is A2AStreamEvent & { art
   return 'artifact' in event;
 }
 
+// core-api streams the agent's reply as "response" artifacts and every tool
+// result as its own "tool:<name>" artifact. Tool output belongs in the
+// transcript (onLog), never in the summary Paperclip shows as the run's reply.
+function replyText(artifact: NonNullable<A2ATask['artifacts']>[number]): string[] {
+  if (artifact.name?.startsWith('tool:')) return [];
+  return artifact.parts.flatMap(part => (part.text?.text ? [part.text.text] : []));
+}
+
 function eventText(event: A2AStreamEvent): string[] {
   if (!isArtifactEvent(event)) return [];
-  return event.artifact.parts.flatMap(part => (part.text?.text ? [part.text.text] : []));
+  return replyText(event.artifact);
 }
 
 async function delay(ms: number, signal: AbortSignal) {
@@ -180,8 +188,7 @@ function resultForTask(task: A2ATask, streamedText: string[]): AdapterExecutionR
   const summary =
     streamedText.join('').trim() ||
     task.artifacts
-      ?.flatMap(artifact => artifact.parts)
-      .flatMap(part => (part.text?.text ? [part.text.text] : []))
+      ?.flatMap(replyText)
       .join('\n')
       .trim() ||
     task.status.message ||
