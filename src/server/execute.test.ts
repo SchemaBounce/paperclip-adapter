@@ -275,7 +275,8 @@ describe('execute', () => {
   it('builds the summary from the reply only, never from tool result artifacts', async () => {
     const toolJson = '{"action":"created","key":"paperclip_codeword","status":"ok"}';
     const fetchMock = streamFetchMock(
-      'data: {"taskId":"task_123","contextId":"ctx_123","artifact":{"name":"response","parts":[{"text":{"text":"Saving the codeword. "}}],"index":0}}\n\n' +
+      'data: {"taskId":"task_123","contextId":"ctx_123","artifact":{"name":"response","parts":[{"text":{"text":"Saving the "}}],"index":0}}\n\n' +
+        'data: {"taskId":"task_123","contextId":"ctx_123","artifact":{"name":"response","parts":[{"text":{"text":"codeword."}}],"index":0}}\n\n' +
         `data: {"taskId":"task_123","contextId":"ctx_123","artifact":{"name":"tool:adl_write_memory","parts":[{"text":{"text":${JSON.stringify(toolJson)}}}],"index":1}}\n\n` +
         'data: {"taskId":"task_123","contextId":"ctx_123","artifact":{"name":"response","parts":[{"text":{"text":"The codeword is PC-ABCD."}}],"index":1}}\n\n' +
         'data: {"taskId":"task_123","contextId":"ctx_123","status":{"state":"TASK_STATE_COMPLETED"},"final":true}\n\n',
@@ -286,7 +287,9 @@ describe('execute', () => {
     const ctx = context();
     const result = await execute(ctx);
 
-    expect(result.summary).toBe('Saving the codeword. The codeword is PC-ABCD.');
+    // Deltas of one segment join directly; the segment after the tool call
+    // starts a new paragraph instead of running into the first ("codeword.The").
+    expect(result.summary).toBe('Saving the codeword.\n\nThe codeword is PC-ABCD.');
     expect(result.summary).not.toContain('paperclip_codeword');
     // The transcript still shows the tool frame: only the summary is filtered.
     const onLog = ctx.onLog as unknown as ReturnType<typeof vi.fn>;

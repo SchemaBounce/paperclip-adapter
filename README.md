@@ -33,7 +33,9 @@ curl -X POST http://localhost:3100/api/adapters/install \
   -d '{"packageName":"/absolute/path/to/paperclip-adapter","isLocalPath":true}'
 ```
 
-Verified against Paperclip master `1350b570` (server 0.3.1, `@paperclipai/adapter-utils` `2026.1117.0`, read 2026-11-29): the install route is
+Verified against Paperclip master `1350b570` (server 0.3.1, `@paperclipai/adapter-utils` `2026.1117.0`, read 2026-11-29; run live on the `paperclipai` 2026.1117.0 CLI
+on 2026-11-30, where a reinstall answers `201` with `requiresRestart: true`, so
+restart Paperclip to load a rebuilt adapter): the install route is
 `POST /api/adapters/install`, and the body takes `packageName` (required
 string, the package name or local path) plus `isLocalPath: true` for a local
 directory. A body shaped `{"localPath": "..."}` posted to `/api/adapters`
@@ -119,6 +121,26 @@ and `PAPERCLIP_AGENT_ID`. The hosted worker runtime injects a per-run
 (`openclaw-runtime/internal/executor/paperclip_runtime_env.go`), so every
 mutating call the agent makes is attributable to the run that triggered it.
 Never set `PAPERCLIP_RUN_ID` by hand.
+
+## Known behaviour in Paperclip 2026.1117.0
+
+Checked on a live run against a local Paperclip and SchemaBounce stack (2026-11-30).
+
+- **Without the Paperclip MCP the issue stays open, and Paperclip wakes the
+  agent again.** A run that ends without the agent closing or commenting on
+  its issue gets an `issue_disposition_repair` wake and a scheduled retry,
+  and each wake is a billed SchemaBounce run. Connect the Paperclip MCP
+  (above) before assigning real work, or close the issue yourself.
+- **Stop works, but Paperclip shows a warning.** Stopping a run aborts it, and
+  the adapter cancels the SchemaBounce task (`TASK_STATE_CANCELED`) and keeps
+  the conversation id. Paperclip still answers the Stop request with "provider
+  termination could not be verified", because it grants that proof only to its
+  own built-in local and native adapters. The run is recorded as cancelled.
+- **Each issue is its own conversation.** Paperclip keeps session ids per
+  task, so a new issue starts a fresh SchemaBounce conversation (`continuity:
+  none`) and follow-up wakes on the same issue resume it (`resumed`).
+  Anything the agent must remember across issues belongs in its SchemaBounce
+  memory.
 
 ## Development status
 

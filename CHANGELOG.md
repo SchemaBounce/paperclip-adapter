@@ -7,6 +7,8 @@
   every artifact's text, so raw tool output (for example a memory write's JSON)
   landed in the summary. Tool frames still reach the run transcript. Found
   running 0.2.0 against Paperclip 2026.1117.0 and a local SchemaBounce stack.
+- Reply text written after a tool call starts a new paragraph in the summary
+  instead of running into the text before it ("memory.The codeword").
 
 ## 0.2.0
 

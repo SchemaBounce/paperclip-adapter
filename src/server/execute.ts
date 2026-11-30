@@ -134,9 +134,17 @@ async function waitForTerminalTask(
 ): Promise<{ task: A2ATask; streamedText: string[] }> {
   let finalState: TaskState | undefined;
   const streamedText: string[] = [];
+  // Deltas of one reply segment share an artifact index; core-api bumps the
+  // index after each tool result, so a new index starts a new paragraph.
+  let replyIndex: number | undefined;
   const onEvent = async (event: A2AStreamEvent) => {
     await ctx.onLog('stdout', `${LOG_PREFIX}${JSON.stringify(event)}\n`);
-    streamedText.push(...eventText(event));
+    const text = eventText(event);
+    if (text.length > 0 && isArtifactEvent(event)) {
+      if (replyIndex !== undefined && event.artifact.index !== replyIndex) streamedText.push('\n\n');
+      replyIndex = event.artifact.index;
+    }
+    streamedText.push(...text);
     if ('status' in event && (event.final || TERMINAL_STATES.has(event.status.state))) {
       finalState = event.status.state;
     }
