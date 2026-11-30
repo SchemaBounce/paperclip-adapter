@@ -1,6 +1,6 @@
 {
   "name": "@schemabounce/paperclip-adapter",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Run SchemaBounce hosted agents as Paperclip workers",
   "type": "module",
   "license": "MIT",
@@ -48,7 +48,7 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@paperclipai/adapter-utils": "2026.831.1"
+    "@paperclipai/adapter-utils": "2026.1117.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

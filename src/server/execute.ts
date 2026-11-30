@@ -5,7 +5,7 @@ import type {
 // normalizePaperclipWakePayload / renderPaperclipWakePrompt live in the
 // server-utils subpath, not the package root — the root index.d.ts does not
 // re-export them (verified against the published dist).
-import { normalizePaperclipWakePayload, renderPaperclipWakePrompt } from '@paperclipai/adapter-utils/server-utils';
+import { normalizePaperclipWakePayload, selectPaperclipPromptSections } from '@paperclipai/adapter-utils/server-utils';
 import {
   cancelTask,
   exchangeToken,
@@ -32,16 +32,12 @@ function stringValue(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
-// taskIdentity reads the real Paperclip wake-payload shape through the SDK's
-// own normalizePaperclipWakePayload. ctx.context IS the wake payload itself
-// (not wrapped under a key) — confirmed against @paperclipai/adapter-utils'
-// published server-utils.d.ts (PaperclipWakePayload / PaperclipWakeIssue) and
-// renderPaperclipWakePrompt's own implementation, which calls
-// normalizePaperclipWakePayload(value) on the same `value` it receives.
-// normalizePaperclipWakePayload returns null for a context with no
-// recognizable wake shape, so every field below has a defensive fallback.
+// taskIdentity reads the wake payload at ctx.context.paperclipWake (the
+// current Paperclip contract; adapter-utils' own prompt helpers read the same
+// key) through the SDK's normalizePaperclipWakePayload. It returns null for a
+// context with no recognizable wake shape, so every field has a fallback.
 function taskIdentity(ctx: AdapterExecutionContext) {
-  const wake = normalizePaperclipWakePayload(ctx.context);
+  const wake = normalizePaperclipWakePayload(ctx.context?.paperclipWake);
   const taskId =
     stringValue(wake?.issue?.id ?? undefined) ??
     stringValue(ctx.runtime.taskKey ?? undefined) ??
@@ -53,16 +49,14 @@ function taskIdentity(ctx: AdapterExecutionContext) {
   };
 }
 
-// buildPrompt defers to the SDK's own renderPaperclipWakePrompt for the
-// issue/comment/recovery/plan-review narrative — it already encodes the full
-// PaperclipWakePayload shape (recovery causes, liveness continuations, plan
-// review threads, checkbox confirmations, etc.) that this adapter has no
-// business re-deriving from scratch. This adapter only prepends the
-// SchemaBounce-specific identity header. renderPaperclipWakePrompt returns ""
-// when ctx.context carries no wake shape (e.g. a minimal test harness call),
-// so the header-only prompt is still meaningful on its own.
-function buildPrompt(ctx: AdapterExecutionContext): string {
-  const rendered = renderPaperclipWakePrompt(ctx.context, { includeExecutionContract: true });
+// buildPrompt defers to the SDK's selectPaperclipPromptSections for the
+// task brief and wake narrative (issue, comments, recovery, plan review). It
+// reads ctx.context.paperclipWake and the server-rendered task markdown, so
+// the adapter does not re-derive Paperclip's prompt policy. A resumed
+// A2A conversation gets the compact form. This adapter only prepends the
+// SchemaBounce identity header.
+function buildPrompt(ctx: AdapterExecutionContext, resumedSession: boolean): string {
+  const { taskContextNote, wakePrompt } = selectPaperclipPromptSections(ctx.context, { resumedSession });
   const header = [
     `You are ${ctx.agent.name}, a SchemaBounce hosted agent working for a Paperclip-managed company.`,
     '',
@@ -72,25 +66,29 @@ function buildPrompt(ctx: AdapterExecutionContext): string {
     '',
     'Use the Paperclip MCP connection to check out work and update its status. Do not expose credentials in output.',
   ].join('\n');
-  return rendered ? `${header}\n\n${rendered}` : header;
+  return [header, taskContextNote, wakePrompt].filter(section => section && section.trim()).join('\n\n');
 }
 
-// AdapterExecutionContext carries no AbortSignal — verified against
-// @paperclipai/adapter-utils' published .d.ts, which has no `signal` field on
-// the context (only AdapterExecutionResult.signal, the OS termination signal
-// reported back to Paperclip). This adapter's only cancellation source is
-// therefore its own config.timeoutSec.
-function createTimeoutSignal(timeoutSec: number) {
+// createRunSignal combines this adapter's own config.timeoutSec with the
+// run-scoped operator cancellation Paperclip passes as ctx.signal.
+function createRunSignal(timeoutSec: number, external?: AbortSignal) {
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort(new Error('SchemaBounce worker timed out'));
   }, timeoutSec * 1000);
+  const onExternal = () => controller.abort(external?.reason ?? new Error('Run cancelled by Paperclip'));
+  if (external?.aborted) onExternal();
+  else external?.addEventListener('abort', onExternal, { once: true });
   return {
     signal: controller.signal,
     timedOut: () => timedOut,
-    cleanup: () => clearTimeout(timer),
+    cancelled: () => Boolean(external?.aborted) && !timedOut,
+    cleanup: () => {
+      clearTimeout(timer);
+      external?.removeEventListener('abort', onExternal);
+    },
   };
 }
 
@@ -189,6 +187,17 @@ function resultForTask(task: A2ATask, streamedText: string[]): AdapterExecutionR
     task.status.message ||
     `SchemaBounce task ${task.status.state.toLowerCase()}`;
 
+  // A2A inputTokens excludes cache reads and cache writes (the ledger sums
+  // input + output + cacheRead + cacheWrite). Paperclip's inputTokens is
+  // uncached input PLUS cache writes, and cacheWriteTokens a subset of it.
+  const cacheWrite = usage?.cacheWriteTokens ?? 0;
+  const costStatus: AdapterExecutionResult['costStatus'] =
+    costUsd === undefined || costUsd === null
+      ? 'unpriced'
+      : usage?.reconciliationState === 'reconciled'
+        ? 'reported'
+        : 'estimated';
+
   return {
     exitCode: completed ? 0 : 1,
     signal: null,
@@ -201,18 +210,21 @@ function resultForTask(task: A2ATask, streamedText: string[]): AdapterExecutionR
         }),
     usage: usage
       ? {
-          inputTokens: usage.inputTokens,
+          inputTokens: usage.inputTokens + cacheWrite,
           outputTokens: usage.outputTokens,
           cachedInputTokens: usage.cacheReadTokens,
+          ...(usage.cacheWriteTokens !== undefined ? { cacheWriteTokens: usage.cacheWriteTokens } : {}),
         }
       : undefined,
     usageBasis: 'per_run',
     sessionParams: { a2aContextId: task.contextId },
     sessionDisplayId: task.contextId,
     provider: usage?.provider,
+    biller: 'schemabounce',
     model: usage?.modelId,
     billingType: 'credits',
     costUsd,
+    costStatus,
     summary,
     resultJson: {
       schemaBounceTaskId: task.id,
@@ -262,7 +274,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     return failureResult(error, false);
   }
 
-  const runSignal = createTimeoutSignal(config.timeoutSec);
+  const runSignal = createRunSignal(config.timeoutSec, ctx.signal);
   // Read before the try block so it is still available in the catch below —
   // it names the conversation this run is (or would be) part of, and a
   // context-busy/conversation-unavailable failure needs to report it back
@@ -283,12 +295,15 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     });
 
     token = await exchangeToken(config, runSignal.signal);
+    // Opt in to signal-based cancellation, then mark the dispatch boundary.
+    await ctx.onCancellationReady?.();
+    ctx.onDispatch?.();
     const identity = taskIdentity(ctx);
     task = await sendMessage(
       config,
       token,
       {
-        prompt: buildPrompt(ctx),
+        prompt: buildPrompt(ctx, Boolean(sessionContextId)),
         paperclipTaskId: identity.taskId,
         contextId: sessionContextId,
         wakeReason: identity.wakeReason,
@@ -311,14 +326,24 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
     const terminal = await waitForTerminalTask(ctx, config, token, task, runSignal.signal);
     return resultForTask(terminal.task, terminal.streamedText);
   } catch (error) {
-    if (task && token && runSignal.timedOut()) {
+    if (task && token && (runSignal.timedOut() || runSignal.cancelled())) {
       try {
         await cancelTask(config, token, task.id, AbortSignal.timeout(5000));
       } catch {
         // Cancellation is best effort after the run has already stopped.
       }
     }
-    return failureResult(error, runSignal.timedOut(), sessionContextId);
+    const failure = failureResult(error, runSignal.timedOut(), sessionContextId);
+    if (runSignal.cancelled()) {
+      return {
+        ...failure,
+        signal: 'SIGTERM',
+        errorCode: 'schemabounce_cancelled',
+        errorMessage: 'The run was cancelled in Paperclip; the SchemaBounce task was asked to stop.',
+        ...(task ? { sessionParams: { a2aContextId: task.contextId }, sessionDisplayId: task.contextId } : {}),
+      };
+    }
+    return failure;
   } finally {
     runSignal.cleanup();
   }

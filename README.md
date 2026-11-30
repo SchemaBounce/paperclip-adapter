@@ -33,7 +33,7 @@ curl -X POST http://localhost:3100/api/adapters/install \
   -d '{"packageName":"/absolute/path/to/paperclip-adapter","isLocalPath":true}'
 ```
 
-Verified against Paperclip CLI/server `2026.916.0`: the install route is
+Verified against Paperclip master `1350b570` (server 0.3.1, `@paperclipai/adapter-utils` `2026.1117.0`, read 2026-11-29): the install route is
 `POST /api/adapters/install`, and the body takes `packageName` (required
 string, the package name or local path) plus `isLocalPath: true` for a local
 directory. A body shaped `{"localPath": "..."}` posted to `/api/adapters`
@@ -44,7 +44,7 @@ The adapter type is `schemabounce`.
 ## Runtime flow
 
 1. Exchange the service-account credential at `/api/v1/oauth/token` (`client_credentials`, Basic auth).
-2. Build the heartbeat prompt with `@paperclipai/adapter-utils`' own `renderPaperclipWakePrompt`, so recovery causes, plan-review threads, and comment batches render exactly as Paperclip's built-in adapters render them.
+2. Build the heartbeat prompt with `@paperclipai/adapter-utils`' own `selectPaperclipPromptSections`, so recovery causes, plan-review threads, and comment batches render exactly as Paperclip's built-in adapters render them.
 3. Send it through A2A `message/send`, tagging the run with `metadata.externalRef = {source: "paperclip", externalId: <issue id>}`, `wakeReason`, and `commentId` read from the same wake payload.
 4. Stream the task over the authenticated task SSE endpoint (`GET .../tasks/:taskId/stream`), forwarding every frame to Paperclip's transcript via `onLog`.
 5. On a terminal state, read the task through `tasks/get` and return its usage, cost, provider, model, and a resumable `sessionParams.a2aContextId` to Paperclip.
@@ -122,7 +122,7 @@ Never set `PAPERCLIP_RUN_ID` by hand.
 
 ## Development status
 
-The package is implemented against `@paperclipai/adapter-utils` `2026.831.1` and the SchemaBounce Hosted Agent Worker contract. It is on npm as `@schemabounce/paperclip-adapter`.
+The package is implemented against `@paperclipai/adapter-utils` `2026.1117.0` and the SchemaBounce Hosted Agent Worker contract. It is on npm as `@schemabounce/paperclip-adapter`.
 
 ## Releasing
 
